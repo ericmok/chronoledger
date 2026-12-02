@@ -1,7 +1,12 @@
 import { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { useCalendarState } from './hooks/useCalendarState';
 import { useResponsiveLayout, type HorizonPanel } from './hooks/useResponsiveLayout';
-import { generateDateRangeSnapped, formatDateKey, parseDateKey } from './utils/dateUtils';
+import {
+  generateDateRangeSnapped,
+  formatDateKey,
+  parseDateKey,
+  groupDatesIntoWeeks,
+} from './utils/dateUtils';
 import { Header } from './components/Header';
 import { VerticalCalendar } from './components/VerticalCalendar';
 import { AddNoteModal } from './components/AddNoteModal';
@@ -9,17 +14,19 @@ import { JigsawMonthGrid } from './components/JigsawMonthGrid';
 import { AuthModal } from './components/auth/AuthModal';
 import { AccountSettingsModal } from './components/auth/AccountSettingsModal';
 import { checkAuthSession, logoutUser, type UserProfile } from './services/auth';
-import { STORAGE_KEYS } from './services/storage';
+import { storage, STORAGE_KEYS } from './services/storage';
 import { HorizonSlider } from './components/layout/HorizonSlider';
 import { StandaloneWeekRoll } from './components/calendar/StandaloneWeekRoll';
 import { StandaloneMonthReflectionsRoll } from './components/radar/StandaloneMonthReflectionsRoll';
 import { NoteFolioModal } from './components/common/NoteFolioModal';
 import { TagSettingsModal } from './components/settings/TagSettingsModal';
 import { CommandPaletteModal } from './components/search/CommandPaletteModal';
+import { FilterBar } from './components/search/FilterBar';
+import { matchesSelector } from './utils/selectorMatcher';
 import { useTagDefinitions } from './context/TagDefinitionsContext';
 
 export function App() {
-  const { refreshDefinitions } = useTagDefinitions();
+  const { definitions, refreshDefinitions } = useTagDefinitions();
   const {
     notes,
     weekNotes,
@@ -71,7 +78,14 @@ export function App() {
   const [isAccountSettingsOpen, setIsAccountSettingsOpen] = useState(false);
   const [isTagSettingsOpen, setIsTagSettingsOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [activeTagSelector, setActiveTagSelector] = useState<string | null>(null);
+  const [activeTagSelector, setActiveTagSelector] = useState<string | null>(() =>
+    storage.loadActiveFilter()
+  );
+  const [isFilterBarOpen, setIsFilterBarOpen] = useState<boolean>(() =>
+    Boolean(storage.loadActiveFilter())
+  );
+  const [hiddenNewNotesCount, setHiddenNewNotesCount] = useState(0);
+  const [targetMonthKey, setTargetMonthKey] = useState<string | null>(null);
   const [unclaimedCount, setUnclaimedCount] = useState(0);
   const [isFirstSetup, setIsFirstSetup] = useState(false);
 
@@ -326,11 +340,119 @@ export function App() {
     }
   }, [notes.length, handleJumpToToday]);
 
+  const handleApplyFilter = useCallback((selector: string | null) => {
+    const trimmed = selector ? selector.trim() : '';
+    const next = trimmed || null;
+    setActiveTagSelector(next);
+    storage.saveActiveFilter(next);
+    setHiddenNewNotesCount(0);
+    if (next) {
+      setIsFilterBarOpen(true);
+    }
+  }, []);
+
+  const checkHiddenByActiveFilter = useCallback(
+    (content: string) => {
+      if (
+        activeTagSelector &&
+        !matchesSelector(content, false, activeTagSelector, definitions)
+      ) {
+        setHiddenNewNotesCount((c) => c + 1);
+        setIsFilterBarOpen(true);
+      }
+    },
+    [activeTagSelector, definitions]
+  );
+
+  const handleAddNoteWithFilterCheck = useCallback(
+    (content: string, parentDates: string[], colorTag?: string) => {
+      addNote(content, parentDates, colorTag);
+      checkHiddenByActiveFilter(content);
+    },
+    [addNote, checkHiddenByActiveFilter]
+  );
+
+  const handleAddWeekNoteWithFilterCheck = useCallback(
+    (content: string, parentWeeks: string[], colorTag?: string) => {
+      addWeekNote(content, parentWeeks, colorTag);
+      checkHiddenByActiveFilter(content);
+    },
+    [addWeekNote, checkHiddenByActiveFilter]
+  );
+
+  const handleAddMonthNoteWithFilterCheck = useCallback(
+    (content: string, parentMonths: string[], colorTag?: string) => {
+      addMonthNote(content, parentMonths, colorTag);
+      checkHiddenByActiveFilter(content);
+    },
+    [addMonthNote, checkHiddenByActiveFilter]
+  );
+
   const handleAddQuickNote = useCallback(
     (date: string, text: string, parentDates?: string[], colorTag?: string) => {
-      addNote(text, parentDates || [date], colorTag);
+      handleAddNoteWithFilterCheck(text, parentDates || [date], colorTag);
     },
-    [addNote]
+    [handleAddNoteWithFilterCheck]
+  );
+
+  const allNotesForFilter = useMemo(
+    () => [...notes, ...weekNotes, ...monthNotes],
+    [notes, weekNotes, monthNotes]
+  );
+
+  const filterMatchCount = useMemo(() => {
+    if (!activeTagSelector) return 0;
+    let count = 0;
+    for (const n of allNotesForFilter) {
+      if (!settings.showStruckItems && n.isStruck) continue;
+      if (matchesSelector(n.content, n.isStruck, activeTagSelector, definitions)) {
+        count++;
+      }
+    }
+    return count;
+  }, [allNotesForFilter, activeTagSelector, settings.showStruckItems, definitions]);
+
+  const weekBlocksForJump = useMemo(
+    () => groupDatesIntoWeeks(dates, settings.weekStartsOn),
+    [dates, settings.weekStartsOn]
+  );
+
+  const handleJumpToWeekFromSearch = useCallback(
+    (weekKey: string) => {
+      if (isMobile) {
+        handleOpenWeekScratchPad(weekKey);
+        return;
+      }
+      const matchBlock = weekBlocksForJump.find((b) => b.weekKey === weekKey);
+      if (matchBlock) {
+        scrollToDate(matchBlock.startDate.dateString);
+        return;
+      }
+      // Fallback for ISO week outside current loaded window: estimate Jan 4 + week offset
+      const m = /^(\d{4})-W(\d{2})$/.exec(weekKey);
+      if (m) {
+        const year = Number(m[1]);
+        const weekNum = Number(m[2]);
+        const jan4 = new Date(year, 0, 4);
+        const target = new Date(jan4);
+        target.setDate(jan4.getDate() + (weekNum - 1) * 7);
+        scrollToDate(formatDateKey(target));
+      }
+    },
+    [isMobile, handleOpenWeekScratchPad, weekBlocksForJump, scrollToDate]
+  );
+
+  const handleJumpToMonthFromSearch = useCallback(
+    (monthKey: string) => {
+      if (isMobile) {
+        setTargetMonthKey(monthKey);
+        handlePanelChange('reflections');
+        return;
+      }
+      setIsSidebarOpen(true);
+      scrollToDate(`${monthKey}-15`);
+    },
+    [isMobile, handlePanelChange, scrollToDate]
   );
 
   const handleCloseTool = useCallback(() => {
@@ -434,9 +556,25 @@ export function App() {
         onOpenTagSettings={() => setIsTagSettingsOpen(true)}
         onOpenSearch={() => setIsSearchOpen(true)}
         activeFilter={activeTagSelector}
-        onClearFilter={() => setActiveTagSelector(null)}
+        isFilterBarOpen={isFilterBarOpen}
+        onToggleFilterBar={() => setIsFilterBarOpen((prev) => !prev)}
+        onClearFilter={() => handleApplyFilter(null)}
         onLogout={handleLogout}
         isMobile={isMobile}
+      />
+
+      {/* Toggleable Tag Filter Bar (Desktop & Mobile) */}
+      <FilterBar
+        isOpen={isFilterBarOpen}
+        activeFilter={activeTagSelector}
+        onChangeFilter={handleApplyFilter}
+        onCloseBar={() => setIsFilterBarOpen(false)}
+        allNotes={allNotesForFilter}
+        matchCount={filterMatchCount}
+        showStruckItems={settings.showStruckItems}
+        onShowStruckItems={() => updateSettings({ showStruckItems: true })}
+        hiddenNewNotesCount={hiddenNewNotesCount}
+        onDismissHiddenNotice={() => setHiddenNewNotesCount(0)}
       />
 
       {/* Main Container: Mobile Horizon Deck OR Desktop/Laptop Roll */}
@@ -473,8 +611,8 @@ export function App() {
                 onReorderNotes={reorderNotes}
                 onMoveNoteToDate={moveNoteToDate}
                 onMoveNoteScope={moveNoteScope}
-                onAddQuickNote={(date, text, parentDates, colorTag) => addNote(text, parentDates || [date], colorTag)}
-                onAddWeekNote={addWeekNote}
+                onAddQuickNote={handleAddQuickNote}
+                onAddWeekNote={handleAddWeekNoteWithFilterCheck}
                 onToggleStrikeWeekNote={toggleStrikeWeekNote}
                 onRemoveWeekNote={removeWeekNote}
                 onUpdateWeekNote={updateWeekNote}
@@ -504,7 +642,7 @@ export function App() {
                 dates={dates}
                 weekNotes={weekNotes}
                 settings={settings}
-                onAddWeekNote={addWeekNote}
+                onAddWeekNote={handleAddWeekNoteWithFilterCheck}
                 onToggleStrikeWeekNote={toggleStrikeWeekNote}
                 onRemoveWeekNote={removeWeekNote}
                 onUpdateWeekNote={updateWeekNote}
@@ -519,6 +657,7 @@ export function App() {
                 scrollTargetWeekKey={targetWeekKey}
                 onLoadEarlierWeeks={handleLoadEarlierWeeks}
                 onLoadLaterWeeks={handleLoadLaterWeeks}
+                activeFilter={activeTagSelector}
               />
             </section>
 
@@ -536,7 +675,7 @@ export function App() {
                   circledDates={circledDates}
                   weekStartsOn={settings.weekStartsOn}
                   onJumpToToday={handleJumpToToday}
-                  onAddMonthNote={addMonthNote}
+                  onAddMonthNote={handleAddMonthNoteWithFilterCheck}
                   onToggleStrikeMonthNote={toggleStrikeMonthNote}
                   onRemoveMonthNote={removeMonthNote}
                   onUpdateMonthNote={updateMonthNote}
@@ -553,6 +692,7 @@ export function App() {
                   settings={settings}
                   isCompact={true}
                   compactView="grid"
+                  activeFilter={activeTagSelector}
                   className="w-full max-w-[340px] border-none bg-transparent"
                 />
               </div>
@@ -566,11 +706,13 @@ export function App() {
               <StandaloneMonthReflectionsRoll
                 monthNotes={monthNotes}
                 settings={settings}
-                onAddMonthNote={addMonthNote}
+                targetMonthKey={targetMonthKey}
+                onAddMonthNote={handleAddMonthNoteWithFilterCheck}
                 onToggleStrikeMonthNote={toggleStrikeMonthNote}
                 onRemoveMonthNote={removeMonthNote}
                 onUpdateMonthNote={updateMonthNote}
                 onAcceptNoteRevision={acceptNoteRevision}
+                activeFilter={activeTagSelector}
               />
             </section>
           </div>
@@ -604,7 +746,7 @@ export function App() {
               onMoveNoteToDate={moveNoteToDate}
               onMoveNoteScope={moveNoteScope}
               onAddQuickNote={handleAddQuickNote}
-              onAddWeekNote={addWeekNote}
+              onAddWeekNote={handleAddWeekNoteWithFilterCheck}
               onToggleStrikeWeekNote={toggleStrikeWeekNote}
               onRemoveWeekNote={removeWeekNote}
               onUpdateWeekNote={updateWeekNote}
@@ -635,7 +777,7 @@ export function App() {
               circledDates={circledDates}
               weekStartsOn={settings.weekStartsOn}
               onJumpToToday={handleJumpToToday}
-              onAddMonthNote={addMonthNote}
+              onAddMonthNote={handleAddMonthNoteWithFilterCheck}
               onToggleStrikeMonthNote={toggleStrikeMonthNote}
               onRemoveMonthNote={removeMonthNote}
               onUpdateMonthNote={updateMonthNote}
@@ -654,6 +796,7 @@ export function App() {
               compactView={radarCompactView}
               onCompactViewChange={setRadarCompactView}
               onOpenFolio={handleOpenFolio}
+              activeFilter={activeTagSelector}
             />
           )}
         </div>
@@ -663,7 +806,9 @@ export function App() {
       <AddNoteModal
         isOpen={isAddNoteOpen}
         onClose={() => setIsAddNoteOpen(false)}
-        onSave={(content, parentDates, colorTag) => addNote(content, parentDates, colorTag)}
+        onSave={(content, parentDates, colorTag) =>
+          handleAddNoteWithFilterCheck(content, parentDates, colorTag)
+        }
       />
 
       {/* Distraction-Free Note Folio Modal */}
@@ -708,9 +853,13 @@ export function App() {
         isOpen={isSearchOpen}
         onClose={() => setIsSearchOpen(false)}
         notes={notes}
+        weekNotes={weekNotes}
+        monthNotes={monthNotes}
         activeFilter={activeTagSelector}
-        onApplyFilter={setActiveTagSelector}
+        onApplyFilter={handleApplyFilter}
         onJumpToDate={scrollToDate}
+        onJumpToWeek={handleJumpToWeekFromSearch}
+        onJumpToMonth={handleJumpToMonthFromSearch}
         onOpenFolio={handleOpenFolio}
       />
     </div>

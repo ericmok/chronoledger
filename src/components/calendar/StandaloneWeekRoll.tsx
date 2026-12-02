@@ -21,6 +21,7 @@ export interface StandaloneWeekRollProps {
   scrollTargetWeekKey?: string | null;
   onLoadEarlierWeeks?: () => void;
   onLoadLaterWeeks?: () => void;
+  activeFilter?: string | null;
 }
 
 export const StandaloneWeekRoll: React.FC<StandaloneWeekRollProps> = ({
@@ -39,6 +40,7 @@ export const StandaloneWeekRoll: React.FC<StandaloneWeekRollProps> = ({
   scrollTargetWeekKey,
   onLoadEarlierWeeks,
   onLoadLaterWeeks,
+  activeFilter,
 }) => {
   const [quickInputWeek, setQuickInputWeek] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -242,6 +244,7 @@ export const StandaloneWeekRoll: React.FC<StandaloneWeekRollProps> = ({
                       onJumpToDateRequested(targetBlock.startDate.dateString);
                     }
                   }}
+                  activeFilter={activeFilter}
                   isFullWidth={true}
                 />
               </div>

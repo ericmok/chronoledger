@@ -4,6 +4,8 @@ import { Plus } from 'lucide-react';
 import type { MonthNote, CalendarSettings } from '../../types/calendar';
 import { MONTH_NAMES, FULL_MONTH_NAMES, formatDateKey } from '../../utils/dateUtils';
 import { getSeasonalColor } from '../../utils/seasonalColors';
+import { matchesSelector } from '../../utils/selectorMatcher';
+import { useTagDefinitions } from '../../context/TagDefinitionsContext';
 import { NoteCard } from '../common/NoteCard';
 import { MonthNoteInlineForm } from './MonthNoteInlineForm';
 
@@ -18,6 +20,7 @@ export interface StandaloneMonthReflectionsRollProps {
   onAcceptNoteRevision?: (noteId: string) => void;
   onReorderMonthNotes?: (sourceNoteId: string, targetNoteId: string, position: 'before' | 'after', targetMonth?: string) => void;
   onMoveMonthNoteToMonth?: (noteId: string, targetMonth: string, position?: 'start' | 'end') => void;
+  activeFilter?: string | null;
 }
 
 export const StandaloneMonthReflectionsRoll: React.FC<StandaloneMonthReflectionsRollProps> = ({
@@ -29,7 +32,9 @@ export const StandaloneMonthReflectionsRoll: React.FC<StandaloneMonthReflections
   onRemoveMonthNote,
   onUpdateMonthNote,
   onAcceptNoteRevision,
+  activeFilter,
 }) => {
+  const { definitions } = useTagDefinitions();
   const [quickInputMonth, setQuickInputMonth] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -70,6 +75,7 @@ export const StandaloneMonthReflectionsRoll: React.FC<StandaloneMonthReflections
     const map = new Map<string, MonthNote[]>();
     for (const mn of monthNotes) {
       if (!settings.showStruckItems && mn.isStruck) continue;
+      if (activeFilter && !matchesSelector(mn.content, mn.isStruck, activeFilter, definitions)) continue;
 
       for (const mKey of mn.parentMonths) {
         const list = map.get(mKey) || [];
@@ -80,7 +86,7 @@ export const StandaloneMonthReflectionsRoll: React.FC<StandaloneMonthReflections
       }
     }
     return map;
-  }, [monthNotes, settings.showStruckItems]);
+  }, [monthNotes, settings.showStruckItems, activeFilter, definitions]);
 
   const currentMonthKey = useMemo(() => formatDateKey(new Date()).slice(0, 7), []);
 

@@ -5,6 +5,7 @@ import { analyzeDateSpan, DAY_NAMES_SHORT, FULL_MONTH_NAMES } from '../../utils/
 import { getSeasonalColor } from '../../utils/seasonalColors';
 import { getGutterDotsForNotes } from '../../utils/annotationUtils';
 import { matchesSelector } from '../../utils/selectorMatcher';
+import { useTagDefinitions } from '../../context/TagDefinitionsContext';
 import { NoteItemComponent } from '../NoteItemComponent';
 import { DayNoteInlineForm } from './DayNoteInlineForm';
 import { RoughCircledRing } from '../common/RoughCircledRing';
@@ -75,6 +76,12 @@ export const DayRow: React.FC<DayRowProps> = ({
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [dropPos, setDropPos] = useState<'before' | 'after' | null>(null);
   const [isDayDragOver, setIsDayDragOver] = useState(false);
+  const { definitions } = useTagDefinitions();
+
+  const visibleDayNotes = useMemo(() => {
+    if (!activeFilter) return dayNotes;
+    return dayNotes.filter((n) => matchesSelector(n.content, n.isStruck, activeFilter, definitions));
+  }, [dayNotes, activeFilter, definitions]);
 
   const handleNoteDrop = (e: React.DragEvent<HTMLElement>, targetNoteId: string, position: 'before' | 'after') => {
     try {
@@ -101,20 +108,17 @@ export const DayRow: React.FC<DayRowProps> = ({
     }
   };
 
-  const contiguousSpansStartingHere = dayNotes.filter((n) => {
+  const contiguousSpansStartingHere = visibleDayNotes.filter((n) => {
     const span = analyzeDateSpan(n.parentDates);
     return span.isContiguous && span.startDate === dateItem.dateString && span.count > 1;
   });
 
   const { dots: gutterDots, title: gutterDotsTitle } = useMemo(
-    () => getGutterDotsForNotes(dayNotes),
-    [dayNotes]
+    () => getGutterDotsForNotes(visibleDayNotes),
+    [visibleDayNotes]
   );
 
-  const hasFilterMatch = useMemo(
-    () => Boolean(activeFilter && dayNotes.some((n) => matchesSelector(n.content, n.isStruck, activeFilter))),
-    [activeFilter, dayNotes]
-  );
+  const hasFilterMatch = Boolean(activeFilter && visibleDayNotes.length > 0);
 
   const circleColorName = circleColor
     ? CIRCLE_DATE_COLOR_NAMES[circleColor as CircleDateColor] || 'Circled'
@@ -429,7 +433,7 @@ export const DayRow: React.FC<DayRowProps> = ({
         data-notes-column="true"
       >
         <div className="space-y-0.5">
-          {dayNotes.map((note) => {
+          {visibleDayNotes.map((note) => {
             if (editingNoteId === note.id) {
               return (
                 <DayNoteInlineForm
@@ -448,13 +452,10 @@ export const DayRow: React.FC<DayRowProps> = ({
               );
             }
 
-            const isMatch = !activeFilter || matchesSelector(note.content, note.isStruck, activeFilter);
-
             return (
               <NoteItemComponent
                 key={note.id}
                 note={note}
-                className={!isMatch ? 'opacity-25 grayscale-[60%] blur-[0.2px] hover:opacity-100 transition-all' : ''}
                 currentDate={dateItem.dateString}
                 onToggleStrike={onToggleStrike}
                 onRemoveNote={onRemoveNote}

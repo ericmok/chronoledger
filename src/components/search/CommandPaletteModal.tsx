@@ -1,33 +1,66 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { X, Tag as TagIcon, Sparkles, Filter, Calendar as CalendarIcon, ArrowRight, CornerDownLeft, RefreshCw } from 'lucide-react';
-import type { NoteItem } from '../../types/calendar';
-import { matchesSelector, parseClientSelector } from '../../utils/selectorMatcher.ts';
-import { CORE_TAG_PROTOTYPES } from '../../utils/tagPrototypes';
+import {
+  X,
+  Tag as TagIcon,
+  Sparkles,
+  Filter,
+  Calendar as CalendarIcon,
+  ArrowRight,
+  CornerDownLeft,
+  RefreshCw,
+} from 'lucide-react';
+import type { NoteItem, WeekNote, MonthNote, UnifiedNote } from '../../types/calendar';
+import { matchesSelector } from '../../utils/selectorMatcher';
+import { useTagDefinitions } from '../../context/TagDefinitionsContext';
+import {
+  collectObservedTags,
+  getSelectorAutocompleteSuggestions,
+  applySelectorSuggestion,
+  type SelectorSuggestion,
+} from '../../utils/tagSuggestions';
+import {
+  parseSelectorExpression,
+  formatSelectorTerm,
+} from '../../utils/selectorParser';
 
 interface CommandPaletteModalProps {
   isOpen: boolean;
   onClose: () => void;
   notes: NoteItem[];
+  weekNotes?: WeekNote[];
+  monthNotes?: MonthNote[];
   activeFilter: string | null;
   onApplyFilter: (selector: string | null) => void;
   onJumpToDate?: (dateKey: string) => void;
+  onJumpToWeek?: (weekKey: string) => void;
+  onJumpToMonth?: (monthKey: string) => void;
   onOpenFolio?: (noteId: string) => void;
 }
 
 /**
- * Sorts notes descending so the most recent (by target date or creation timestamp)
+ * Sorts notes descending so the most recent (by target date/week/month or timestamp)
  * appear first at the top of the search results.
  */
-function sortNotesByRecency(notesList: NoteItem[]): NoteItem[] {
+function sortNotesByRecency(notesList: UnifiedNote[]): UnifiedNote[] {
   return [...notesList].sort((a, b) => {
-    const targetA = (a.parentDates && a.parentDates[0]) || (a.targets && a.targets[0]) || '';
-    const targetB = (b.parentDates && b.parentDates[0]) || (b.targets && b.targets[0]) || '';
+    const targetA =
+      (a.parentDates && a.parentDates[0]) ||
+      (a.parentWeeks && a.parentWeeks[0]) ||
+      (a.parentMonths && a.parentMonths[0]) ||
+      (a.targets && a.targets[0]) ||
+      '';
+    const targetB =
+      (b.parentDates && b.parentDates[0]) ||
+      (b.parentWeeks && b.parentWeeks[0]) ||
+      (b.parentMonths && b.parentMonths[0]) ||
+      (b.targets && b.targets[0]) ||
+      '';
 
     const timeA = targetA || a.startAt || a.updatedAt || a.createdAt || '';
     const timeB = targetB || b.startAt || b.updatedAt || b.createdAt || '';
 
     if (timeA !== timeB) {
-      return timeB.localeCompare(timeA); // Descending: most recent first
+      return timeB.localeCompare(timeA);
     }
 
     const createdA = a.updatedAt || a.createdAt || '';
@@ -40,15 +73,27 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   isOpen,
   onClose,
   notes,
+  weekNotes = [],
+  monthNotes = [],
   activeFilter,
   onApplyFilter,
   onJumpToDate,
+  onJumpToWeek,
+  onJumpToMonth,
   onOpenFolio,
 }) => {
+  const { definitions } = useTagDefinitions();
   const [query, setQuery] = useState(activeFilter || '');
-  const [serverResults, setServerResults] = useState<NoteItem[] | null>(null);
+  const [serverResults, setServerResults] = useState<UnifiedNote[] | null>(null);
   const [isSearchingServer, setIsSearchingServer] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const allLocalNotes = useMemo<UnifiedNote[]>(
+    () => [...notes, ...weekNotes, ...monthNotes],
+    [notes, weekNotes, monthNotes]
+  );
+
+  const observed = useMemo(() => collectObservedTags(allLocalNotes), [allLocalNotes]);
 
   // Sync with activeFilter when opened
   useEffect(() => {
@@ -58,49 +103,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
   }, [isOpen, activeFilter]);
 
-  // Autocomplete suggestions based on current cursor text
-  const autocompleteSuggestions = useMemo(() => {
-    if (!query) return [];
-
-    const lastWord = query.split(/\s+/).pop() || '';
-
-    // If typing '@...'
-    if (lastWord.startsWith('@') && !lastWord.includes('[')) {
-      const partialTag = lastWord.slice(1).toLowerCase();
-      const tags = Object.values(CORE_TAG_PROTOTYPES);
-      return tags
-        .filter((t) => t.tag.toLowerCase().includes(partialTag))
-        .map((t) => ({
-          type: 'tag' as const,
-          label: `@${t.tag}`,
-          insertText: `@${t.tag}`,
-          description: `Tag prototype (${t.defaultStatus ? `default: ${t.defaultStatus}` : 'stationery'})`,
-          color: t.color,
-        }));
-    }
-
-    // If typing inside '[...'
-    if (lastWord.includes('[') && !lastWord.includes(']')) {
-      const suggestions = [
-        { label: 'status=wip', desc: 'In-progress status' },
-        { label: 'status=done', desc: 'Completed status' },
-        { label: 'status=open', desc: 'Open actionable' },
-        { label: 'priority<=2', desc: 'High priority numerical filter' },
-        { label: 'priority=1', desc: 'Priority level 1' },
-        { label: 'ref=*', desc: 'Any relational backlink' },
-        { label: 'notable=true', desc: 'Notable date gutter dot' },
-      ];
-      return suggestions.map((s) => ({
-        type: 'attr' as const,
-        label: s.label,
-        insertText: s.label,
-        description: s.desc,
-        color: '#6F7880',
-      }));
-    }
-
-    return [];
-  }, [query]);
+  const autocompleteSuggestions = useMemo(
+    () => getSelectorAutocompleteSuggestions(query, definitions, observed),
+    [query, definitions, observed]
+  );
 
   // Server-backed full SQLite search with 150ms debounce
   useEffect(() => {
@@ -110,29 +116,33 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       return;
     }
 
-    const { terms, plainText } = parseClientSelector(trimmed);
-    const tagTerms = terms.map((t) => {
-      let termStr = t.isNegated ? `!@${t.tag}` : `@${t.tag}`;
-      if (t.conditions && t.conditions.length > 0) {
-        const condStrs = t.conditions.map((c) => {
-          if (c.isPositional) return String(c.val);
-          if (c.isPresence) return `${c.key}=*`;
-          return `${c.key}${c.op}${c.val}`;
-        });
-        termStr += `[${condStrs.join(', ')}]`;
-      }
-      return termStr;
+    const branches = parseSelectorExpression(trimmed, {
+      maxLength: 0,
+      maxTerms: 0,
+      bareWordsAsTags: false,
     });
 
-    const selectorStr = tagTerms.join(' AND ');
     const params = new URLSearchParams();
-    if (selectorStr) params.set('selector', selectorStr);
-    if (plainText) params.set('text', plainText);
+    if (branches.length <= 1) {
+      const terms = branches[0] || [];
+      const tagStrs = terms.filter((t) => t.kind === 'tag').map(formatSelectorTerm);
+      const textStrs = terms.filter((t) => t.kind === 'text').map((t) => t.value);
+      if (tagStrs.length > 0) params.set('selector', tagStrs.join(' AND '));
+      if (textStrs.length > 0) params.set('text', textStrs.join(' '));
+    } else {
+      // Preserve OR disjunction across tag and quoted-text terms
+      const serialized = branches
+        .map((branch) => branch.map(formatSelectorTerm).join(' AND '))
+        .join(' OR ');
+      if (serialized) params.set('selector', serialized);
+    }
 
     const timer = setTimeout(async () => {
       setIsSearchingServer(true);
       try {
-        const res = await fetch(`/api/notes/search?${params.toString()}`, { credentials: 'same-origin' });
+        const res = await fetch(`/api/notes/search?${params.toString()}`, {
+          credentials: 'same-origin',
+        });
         if (res.ok) {
           const data = await res.json();
           if (data && Array.isArray(data.notes)) {
@@ -149,13 +159,15 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     return () => clearTimeout(timer);
   }, [query]);
 
-  // Hybrid matching: instantaneous in-memory local results merged with full SQLite server results
+  // Hybrid matching across day, week, and month notes
   const matchedNotes = useMemo(() => {
     if (!query.trim()) return [];
-    const local = notes.filter((n) => matchesSelector(n.content, n.isStruck, query));
+    const local = allLocalNotes.filter((n) =>
+      matchesSelector(n.content, n.isStruck, query, definitions)
+    );
     if (!serverResults) return sortNotesByRecency(local);
 
-    const map = new Map<string, NoteItem>();
+    const map = new Map<string, UnifiedNote>();
     for (const n of local) map.set(n.id, n);
     for (const n of serverResults) {
       if (!map.has(n.id)) {
@@ -163,7 +175,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       }
     }
     return sortNotesByRecency(Array.from(map.values()));
-  }, [notes, query, serverResults]);
+  }, [allLocalNotes, query, serverResults, definitions]);
 
   if (!isOpen) return null;
 
@@ -179,25 +191,39 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onClose();
   };
 
-  const handleSelectSuggestion = (insertText: string) => {
-    const words = query.split(/\s+/);
-    words.pop();
-    const prefix = words.length > 0 ? words.join(' ') + ' ' : '';
-
-    if (insertText.startsWith('@')) {
-      setQuery(prefix + insertText);
-    } else {
-      // Inside brackets
-      const lastWord = query.split(/\s+/).pop() || '';
-      const bracketIdx = lastWord.indexOf('[');
-      if (bracketIdx !== -1) {
-        const tagPart = lastWord.slice(0, bracketIdx + 1);
-        setQuery(prefix + tagPart + insertText + ']');
-      } else {
-        setQuery(query + insertText);
-      }
-    }
+  const handleSelectSuggestion = (suggestion: SelectorSuggestion) => {
+    setQuery((prev) => applySelectorSuggestion(prev, suggestion));
     inputRef.current?.focus();
+  };
+
+  const handleResultClick = (note: UnifiedNote) => {
+    const scope = note.scope || (note.parentWeeks ? 'week' : note.parentMonths ? 'month' : 'day');
+    const primaryTarget =
+      (note.parentDates && note.parentDates[0]) ||
+      (note.parentWeeks && note.parentWeeks[0]) ||
+      (note.parentMonths && note.parentMonths[0]) ||
+      (note.targets && note.targets[0]) ||
+      '';
+
+    if (scope === 'week' && primaryTarget && onJumpToWeek) {
+      onJumpToWeek(primaryTarget);
+      onClose();
+      return;
+    }
+    if (scope === 'month' && primaryTarget && onJumpToMonth) {
+      onJumpToMonth(primaryTarget);
+      onClose();
+      return;
+    }
+    if ((scope === 'day' || scope === 'time') && primaryTarget && onJumpToDate) {
+      onJumpToDate(primaryTarget);
+      onClose();
+      return;
+    }
+    if (onOpenFolio) {
+      onOpenFolio(note.id);
+      onClose();
+    }
   };
 
   return (
@@ -232,7 +258,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 onClose();
               }
             }}
-            placeholder="Search notes or filter tags (@todo, @project, etc.)..."
+            placeholder="Search or filter (@link, !@link, @link @project[web])..."
             className="flex-1 bg-transparent border-0 text-xs sm:text-sm font-mono text-ink placeholder:text-ink-strike focus:outline-none"
           />
 
@@ -240,7 +266,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="p-1 rounded-btn text-ink-secondary hover:text-ink hover:bg-canvas-subtle-hover"
+              className="p-1 rounded-btn text-ink-secondary hover:text-ink hover:bg-canvas-subtle-hover cursor-pointer"
               title="Clear input"
             >
               <X className="w-4 h-4" />
@@ -269,7 +295,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               <button
                 key={idx}
                 type="button"
-                onClick={() => handleSelectSuggestion(s.insertText)}
+                onClick={() => handleSelectSuggestion(s)}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-badge text-xs font-mono font-medium bg-canvas hover:bg-canvas-subtle text-ink border border-canvas-border hover:border-accent transition-all cursor-pointer"
               >
                 <span className="w-2 h-2 rounded-full" style={{ backgroundColor: s.color }} />
@@ -282,16 +308,16 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         {/* Filter State Banner */}
         {activeFilter && (
           <div className="px-4 py-2 bg-today border-b border-accent/40 flex items-center justify-between text-xs font-mono">
-            <div className="flex items-center gap-1.5 text-ink">
-              <span className="text-ink-secondary">Active Filter:</span>
-              <span className="px-1.5 py-0.2 bg-canvas border border-accent/40 font-bold text-accent rounded-badge">
+            <div className="flex items-center gap-1.5 text-ink min-w-0">
+              <span className="text-ink-secondary shrink-0">Active Filter:</span>
+              <span className="px-1.5 py-0.2 bg-canvas border border-accent/40 font-bold text-accent rounded-badge truncate">
                 {activeFilter}
               </span>
             </div>
             <button
               type="button"
               onClick={handleClearFilter}
-              className="text-xs font-mono font-medium text-ink-secondary hover:text-accent cursor-pointer"
+              className="text-xs font-mono font-medium text-ink-secondary hover:text-accent cursor-pointer shrink-0 ml-2"
             >
               Clear Filter
             </button>
@@ -309,10 +335,34 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 Search or filter with structured tag selectors
               </p>
               <div className="flex justify-center gap-2 text-[11px] font-mono text-ink-secondary flex-wrap max-w-md mx-auto">
-                <span className="px-2 py-0.5 bg-canvas-subtle border border-canvas-border rounded-badge">@todo[status=wip]</span>
-                <span className="px-2 py-0.5 bg-canvas-subtle border border-canvas-border rounded-badge">@project[apollo]</span>
-                <span className="px-2 py-0.5 bg-canvas-subtle border border-canvas-border rounded-badge">@*[color="#51C391"]</span>
-                <span className="px-2 py-0.5 bg-canvas-subtle border border-canvas-border rounded-badge">!@todo</span>
+                <button
+                  type="button"
+                  onClick={() => setQuery('@link')}
+                  className="px-2 py-0.5 bg-canvas-subtle border border-canvas-border hover:border-accent rounded-badge cursor-pointer"
+                >
+                  @link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuery('!@link')}
+                  className="px-2 py-0.5 bg-canvas-subtle border border-canvas-border hover:border-accent rounded-badge cursor-pointer"
+                >
+                  !@link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuery('@link @project[web]')}
+                  className="px-2 py-0.5 bg-canvas-subtle border border-canvas-border hover:border-accent rounded-badge cursor-pointer"
+                >
+                  @link @project[web]
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuery('@todo[status=wip]')}
+                  className="px-2 py-0.5 bg-canvas-subtle border border-canvas-border hover:border-accent rounded-badge cursor-pointer"
+                >
+                  @todo[status=wip]
+                </button>
               </div>
             </div>
           ) : matchedNotes.length === 0 ? (
@@ -325,19 +375,19 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 Matched {matchedNotes.length} entry(s):
               </div>
               {matchedNotes.map((note) => {
-                const targetDate = note.parentDates?.[0] || note.targets?.[0] || '';
+                const scope =
+                  note.scope || (note.parentWeeks ? 'week' : note.parentMonths ? 'month' : 'day');
+                const targetLabel =
+                  note.parentDates?.[0] ||
+                  note.parentWeeks?.[0] ||
+                  note.parentMonths?.[0] ||
+                  note.targets?.[0] ||
+                  '';
+
                 return (
                   <div
                     key={note.id}
-                    onClick={() => {
-                      if (targetDate && onJumpToDate) {
-                        onJumpToDate(targetDate);
-                        onClose();
-                      } else if (onOpenFolio) {
-                        onOpenFolio(note.id);
-                        onClose();
-                      }
-                    }}
+                    onClick={() => handleResultClick(note)}
                     className="p-2.5 rounded-btn border border-canvas-border bg-canvas hover:bg-canvas-subtle hover:border-canvas-border-strong transition-all cursor-pointer flex items-center justify-between gap-3 group"
                   >
                     <div className="min-w-0 flex-1">
@@ -348,10 +398,15 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                           note.content
                         )}
                       </div>
-                      {targetDate && (
-                        <div className="flex items-center gap-1 text-[10px] font-mono text-ink-secondary mt-0.5">
-                          <CalendarIcon className="w-3 h-3 text-accent" />
-                          <span>{targetDate}</span>
+                      {(targetLabel || scope !== 'day') && (
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-ink-secondary mt-0.5">
+                          <CalendarIcon className="w-3 h-3 text-accent shrink-0" />
+                          {scope !== 'day' && (
+                            <span className="uppercase px-1 py-0.2 rounded-badge bg-canvas-subtle border border-canvas-border text-[9px] font-bold">
+                              {scope}
+                            </span>
+                          )}
+                          <span>{targetLabel}</span>
                         </div>
                       )}
                     </div>
@@ -366,9 +421,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         {/* Footer shortcuts */}
         <div className="px-4 py-2 border-t border-canvas-border bg-canvas-subtle flex items-center justify-between text-[11px] font-mono text-ink-secondary">
           <span>Enter to filter • Esc to close</span>
-          {activeFilter && (
-            <span className="text-accent font-bold">Filter Active</span>
-          )}
+          {activeFilter && <span className="text-accent font-bold">Filter Active</span>}
         </div>
       </div>
     </div>

@@ -5,6 +5,8 @@ import type { NoteItem, MonthNote, NoteScope, DrawingElement, WeekStartDay, Cale
 import { formatDateKey, MONTH_NAMES, FULL_MONTH_NAMES } from '../utils/dateUtils';
 import { getSeasonalColor } from '../utils/seasonalColors';
 import { getGutterDotsForNotes } from '../utils/annotationUtils';
+import { matchesSelector } from '../utils/selectorMatcher';
+import { useTagDefinitions } from '../context/TagDefinitionsContext';
 import { MonthNotesColumn, type MonthMeta } from './radar/MonthNotesColumn';
 import { ContinuousRadarGrid, type JigsawCell, type SvgBoundary } from './radar/ContinuousRadarGrid';
 import { VerticalMonthGutter } from './radar/VerticalMonthGutter';
@@ -39,6 +41,7 @@ interface JigsawMonthGridProps {
   compactView?: 'stacked' | 'grid' | 'reflections';
   onCompactViewChange?: (view: 'stacked' | 'grid' | 'reflections') => void;
   onOpenFolio?: (noteId: string) => void;
+  activeFilter?: string | null;
   className?: string;
 }
 
@@ -97,8 +100,10 @@ export const JigsawMonthGrid: React.FC<JigsawMonthGridProps> = memo(({
   compactView = 'stacked',
   onCompactViewChange,
   onOpenFolio,
+  activeFilter,
   className = '',
 }) => {
+  const { definitions } = useTagDefinitions();
   const baseMonth = useMemo(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1), []);
   const [pastMonthsCount, setPastMonthsCount] = useState(12);
   const [futureMonthsCount, setFutureMonthsCount] = useState(24);
@@ -111,10 +116,13 @@ export const JigsawMonthGrid: React.FC<JigsawMonthGridProps> = memo(({
   const monthSectionRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const notesAnchorMonthRef = useRef<{ monthKey: string; offsetTop: number } | null>(null);
 
-  // Map day notes by dateKey
+  // Map day notes by dateKey (filtered by struck setting and active tag filter)
   const notesByDateMap = useMemo(() => {
     const map = new Map<string, NoteItem[]>();
+    const hideStruck = settings ? !settings.showStruckItems : false;
     for (const n of notes) {
+      if (hideStruck && n.isStruck) continue;
+      if (activeFilter && !matchesSelector(n.content, n.isStruck, activeFilter, definitions)) continue;
       for (const d of n.parentDates) {
         const list = map.get(d) || [];
         list.push(n);
@@ -122,17 +130,20 @@ export const JigsawMonthGrid: React.FC<JigsawMonthGridProps> = memo(({
       }
     }
     return map;
-  }, [notes]);
+  }, [notes, settings, activeFilter, definitions]);
 
   // Map of circled dates directly from first-class state
   const circledDatesMap = useMemo(() => {
     return circledDates || {};
   }, [circledDates]);
 
-  // Group month notes by monthKey
+  // Group month notes by monthKey (filtered by struck setting and active tag filter)
   const monthNotesByMonth = useMemo(() => {
     const map = new Map<string, MonthNote[]>();
+    const hideStruck = settings ? !settings.showStruckItems : false;
     for (const mn of monthNotes) {
+      if (hideStruck && mn.isStruck) continue;
+      if (activeFilter && !matchesSelector(mn.content, mn.isStruck, activeFilter, definitions)) continue;
       for (const mKey of mn.parentMonths) {
         const list = map.get(mKey) || [];
         if (!list.some((x) => x.id === mn.id)) {
@@ -142,7 +153,7 @@ export const JigsawMonthGrid: React.FC<JigsawMonthGridProps> = memo(({
       }
     }
     return map;
-  }, [monthNotes]);
+  }, [monthNotes, settings, activeFilter, definitions]);
 
   // Infinitely expandable continuous months window
   const targetMonths = useMemo(() => {

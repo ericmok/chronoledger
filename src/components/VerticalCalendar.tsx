@@ -7,6 +7,8 @@ import { DayRow } from './calendar/DayRow';
 import { WeekFocusPanel } from './calendar/WeekFocusPanel';
 import { StickyMonthRail } from './calendar/StickyMonthRail';
 import { groupDatesIntoWeeks, formatDateKey } from '../utils/dateUtils';
+import { matchesSelector } from '../utils/selectorMatcher';
+import { useTagDefinitions } from '../context/TagDefinitionsContext';
 
 interface VerticalCalendarProps {
   dates: DateItem[];
@@ -85,6 +87,20 @@ export const VerticalCalendar: React.FC<VerticalCalendarProps> = memo(({
 }) => {
   const [quickInputDate, setQuickInputDate] = useState<string | null>(null);
   const [quickInputWeek, setQuickInputWeek] = useState<string | null>(null);
+  const { definitions } = useTagDefinitions();
+
+  const hiddenNoteIds = useMemo(() => {
+    const hidden = new Set<string>();
+    const checkList = [...(notes || []), ...(weekNotes || [])];
+    for (const n of checkList) {
+      if (!settings.showStruckItems && n.isStruck) {
+        hidden.add(n.id);
+      } else if (activeFilter && !matchesSelector(n.content, n.isStruck, activeFilter, definitions)) {
+        hidden.add(n.id);
+      }
+    }
+    return hidden;
+  }, [notes, weekNotes, settings.showStruckItems, activeFilter, definitions]);
 
   const currentMonthKey = useMemo(() => formatDateKey(new Date()).slice(0, 7), []);
 
@@ -526,6 +542,7 @@ export const VerticalCalendar: React.FC<VerticalCalendarProps> = memo(({
                         }
                       }}
                       onOpenFolio={onOpenFolio}
+                      activeFilter={activeFilter}
                     />
                   </div>
                 )}
@@ -551,6 +568,7 @@ export const VerticalCalendar: React.FC<VerticalCalendarProps> = memo(({
           getDateAtY={getDateAtY}
           getYForDate={getYForDate}
           visibleDateRange={visibleDateRange}
+          hiddenNoteIds={hiddenNoteIds}
         />
       </div>
     </div>

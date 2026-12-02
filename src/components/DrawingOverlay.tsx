@@ -20,6 +20,7 @@ interface DrawingOverlayProps {
   getDateAtY: (y: number) => { dateString: string; dateY: number; rowHeight: number } | null;
   getYForDate: (dateString: string) => number | null;
   visibleDateRange?: { minDate: string; maxDate: string } | null;
+  hiddenNoteIds?: Set<string>;
 }
 
 interface CalendarHitResult {
@@ -186,6 +187,7 @@ export const DrawingOverlay: React.FC<DrawingOverlayProps> = ({
   getDateAtY,
   getYForDate,
   visibleDateRange,
+  hiddenNoteIds,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [, setRenderTrigger] = useState(0);
@@ -255,6 +257,13 @@ export const DrawingOverlay: React.FC<DrawingOverlayProps> = ({
           hitIds.push(d.id);
         }
       } else if (d.type === 'arrow' && d.anchorEndDate) {
+        if (
+          hiddenNoteIds &&
+          ((d.startAnchor?.noteId && hiddenNoteIds.has(d.startAnchor.noteId)) ||
+            (d.endAnchor?.noteId && hiddenNoteIds.has(d.endAnchor.noteId)))
+        ) {
+          continue;
+        }
         const startResolved = resolveEndpoint(
           d.startAnchor,
           d.anchorStartDate,
@@ -440,6 +449,15 @@ export const DrawingOverlay: React.FC<DrawingOverlayProps> = ({
 
     return drawings.map((d) => {
       if (d.anchorStartDate?.startsWith('radar:')) return null;
+
+      if (
+        d.type === 'arrow' &&
+        hiddenNoteIds &&
+        ((d.startAnchor?.noteId && hiddenNoteIds.has(d.startAnchor.noteId)) ||
+          (d.endAnchor?.noteId && hiddenNoteIds.has(d.endAnchor.noteId)))
+      ) {
+        return null;
+      }
 
       // Viewport Frustum Culling: skip offscreen drawings outside the visible viewport buffer
       if (visibleDateRange && visibleDateRange.minDate && visibleDateRange.maxDate) {

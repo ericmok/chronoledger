@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Plus, Link2 } from 'lucide-react';
 import type { WeekNote, NoteScope } from '../../types/calendar';
 import type { WeekBlock } from '../../utils/dateUtils';
 import { analyzeWeekSpan } from '../../utils/dateUtils';
+import { matchesSelector } from '../../utils/selectorMatcher';
+import { useTagDefinitions } from '../../context/TagDefinitionsContext';
 import { NoteCard } from '../common/NoteCard';
 import { WeekNoteInlineForm, type WeekOption } from './WeekNoteInlineForm';
 
@@ -24,6 +26,7 @@ export interface WeekFocusPanelProps {
   onJumpToWeek?: (weekKey: string) => void;
   onSizeChange?: () => void;
   onOpenFolio?: (noteId: string) => void;
+  activeFilter?: string | null;
   isFullWidth?: boolean;
   className?: string;
 }
@@ -46,9 +49,18 @@ export const WeekFocusPanel: React.FC<WeekFocusPanelProps> = ({
   onJumpToWeek,
   onSizeChange,
   onOpenFolio,
+  activeFilter,
   isFullWidth = false,
   className,
 }) => {
+  const { definitions } = useTagDefinitions();
+  const visibleWeekNotes = useMemo(() => {
+    if (!activeFilter) return currentWeekNotes;
+    return currentWeekNotes.filter((wn) =>
+      matchesSelector(wn.content, wn.isStruck, activeFilter, definitions)
+    );
+  }, [currentWeekNotes, activeFilter, definitions]);
+
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -172,7 +184,7 @@ export const WeekFocusPanel: React.FC<WeekFocusPanelProps> = ({
             isWeekDragOver && !dropTargetId ? 'bg-today/40 ring-1 ring-accent/30 p-1' : ''
           }`}
         >
-          {currentWeekNotes.length === 0 && !isAddingWeekNote && (
+          {visibleWeekNotes.length === 0 && !isAddingWeekNote && (
             <button
               type="button"
               onClick={(e) => {
@@ -184,15 +196,15 @@ export const WeekFocusPanel: React.FC<WeekFocusPanelProps> = ({
             >
               <div className="flex items-center gap-1.5 text-xs font-mono text-ink-secondary group-hover/placeholder:text-accent">
                 <Plus className="w-3.5 h-3.5 text-accent" />
-                <span>Add note</span>
+                <span>{activeFilter && currentWeekNotes.length > 0 ? 'No matches' : 'Add note'}</span>
               </div>
               <span className="text-[9px] font-mono text-ink-strike mt-0.5">
-                or double-click
+                {activeFilter && currentWeekNotes.length > 0 ? 'double-click to add' : 'or double-click'}
               </span>
             </button>
           )}
 
-          {currentWeekNotes.map((wn) => {
+          {visibleWeekNotes.map((wn) => {
             if (editingNoteId === wn.id) {
               return (
                 <WeekNoteInlineForm
@@ -302,7 +314,7 @@ export const WeekFocusPanel: React.FC<WeekFocusPanelProps> = ({
       </div>
 
       {/* Add Week Note Form / Button */}
-      {(isAddingWeekNote || currentWeekNotes.length > 0) && (
+      {(isAddingWeekNote || visibleWeekNotes.length > 0) && (
         <div className="pt-1 mt-0.5 shrink-0">
           {isAddingWeekNote ? (
             <WeekNoteInlineForm

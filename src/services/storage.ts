@@ -14,6 +14,7 @@ export const STORAGE_KEYS = {
   DELETED_IDS: 'chrono_ledger_deleted_ids_v1',
   LAST_SYNCED_REVISION: 'chrono_ledger_last_synced_revision_v1',
   SETTINGS: 'chrono_ledger_settings_v1',
+  ACTIVE_FILTER: 'chrono_ledger_active_filter_v1',
   SCHEMA_VERSION: 'chrono_ledger_schema_version',
   IS_AUTHENTICATED: 'chrono_ledger_is_authenticated',
 } as const;
@@ -57,6 +58,8 @@ export interface CalendarStorage {
   saveLastSyncedRevision(revision: number): void;
   loadSettings(): CalendarSettings;
   saveSettings(settings: CalendarSettings): void;
+  loadActiveFilter(): string | null;
+  saveActiveFilter(selector: string | null): void;
   exportBackup(): string;
   importBackup(jsonString: string): CalendarBackupData;
 }
@@ -472,6 +475,31 @@ export class LocalStorageAdapter implements CalendarStorage {
 
   saveSettings(settings: CalendarSettings): void {
     safeLocalStorageSet(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
+  }
+
+  loadActiveFilter(): string | null {
+    if (typeof localStorage === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.ACTIVE_FILTER);
+      if (!raw || !raw.trim()) return null;
+      return raw;
+    } catch {
+      return null;
+    }
+  }
+
+  saveActiveFilter(selector: string | null): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const trimmed = selector ? selector.trim() : '';
+      if (!trimmed) {
+        localStorage.removeItem(STORAGE_KEYS.ACTIVE_FILTER);
+      } else {
+        safeLocalStorageSet(STORAGE_KEYS.ACTIVE_FILTER, trimmed);
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }
 
   exportBackup(): string {
