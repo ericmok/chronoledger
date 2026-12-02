@@ -148,257 +148,274 @@ export const Header: React.FC<HeaderProps> = ({
   const closeMenu = () => setIsMenuOpen(false);
 
   const renderMenuBody = () => (
-    <div className="flex flex-col gap-2.5 text-xs font-mono text-ink">
-      {/* 1. Account & Database Sync */}
-      <div className="p-2.5 rounded-btn border border-canvas-border bg-canvas-subtle space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <User className="w-3.5 h-3.5 text-accent shrink-0" />
+    <div className="flex flex-col gap-3 text-xs font-mono text-ink">
+      {/* 1. Account */}
+      <div className="space-y-1.5">
+        <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-secondary">
+          Account
+        </div>
+        <div className="p-2.5 rounded-btn border border-canvas-border bg-canvas-subtle space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <User className="w-3.5 h-3.5 text-accent shrink-0" />
+              {currentUser ? (
+                <span className="font-medium truncate" title={currentUser.email}>
+                  {currentUser.email}
+                </span>
+              ) : (
+                <span className="text-ink-secondary truncate">Guest Mode</span>
+              )}
+            </div>
             {currentUser ? (
-              <span className="font-medium truncate" title={currentUser.email}>
-                {currentUser.email}
-              </span>
+              onLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLogout();
+                    closeMenu();
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-ink-secondary hover:text-accent font-medium cursor-pointer shrink-0"
+                  title="Sign out of account"
+                >
+                  <LogOut className="w-3 h-3" />
+                  <span>Sign Out</span>
+                </button>
+              )
             ) : (
-              <span className="text-ink-secondary truncate">Guest Mode (Local only)</span>
+              onOpenAuthModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAuthModal();
+                    closeMenu();
+                  }}
+                  className="text-[11px] font-bold text-accent hover:underline cursor-pointer shrink-0"
+                >
+                  Sign In
+                </button>
+              )
             )}
           </div>
-          {currentUser ? (
-            onLogout && (
-              <button
-                type="button"
-                onClick={() => {
-                  onLogout();
-                  closeMenu();
-                }}
-                className="inline-flex items-center gap-1 text-[11px] text-ink-secondary hover:text-accent font-medium cursor-pointer shrink-0"
-                title="Sign out of account"
-              >
-                <LogOut className="w-3 h-3" />
-                <span>Sign Out</span>
-              </button>
-            )
-          ) : (
-            onOpenAuthModal && (
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenAuthModal();
-                  closeMenu();
-                }}
-                className="text-[11px] font-bold text-accent hover:underline cursor-pointer shrink-0"
-              >
-                Sign In
-              </button>
-            )
+
+          {currentUser && onOpenAccountSettings && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAccountSettings();
+                closeMenu();
+              }}
+              className="w-full flex items-center justify-between px-2 py-1.5 rounded-btn border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover text-ink transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-accent" />
+                <span>Account &amp; API Tokens</span>
+              </span>
+            </button>
           )}
         </div>
-
-        {/* Sync / Database Status Row */}
-        {syncStatus && (
-          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-canvas-border/70 text-[11px]">
-            <div className="flex items-center gap-1.5 text-ink-secondary min-w-0">
-              {syncStatus === 'syncing' ? (
-                <RefreshCw className="w-3 h-3 text-accent animate-spin shrink-0" />
-              ) : (
-                <Database className="w-3 h-3 text-accent shrink-0" />
-              )}
-              <span className="truncate">
-                {!currentUser
-                  ? 'Local browser storage'
-                  : syncStatus === 'synced'
-                  ? `Synced${lastSyncedAt ? ` · ${new Date(lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}`
-                  : syncStatus === 'syncing'
-                  ? 'Syncing to SQLite...'
-                  : 'Offline (saved locally)'}
-              </span>
-            </div>
-            {currentUser && onForceSync && (
-              <button
-                type="button"
-                onClick={onForceSync}
-                className="px-1.5 py-0.5 rounded-badge border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover text-ink text-[10px] cursor-pointer shrink-0"
-                title="Sync changes now"
-              >
-                Sync
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Account & API Tokens */}
-        {currentUser && onOpenAccountSettings && (
-          <button
-            type="button"
-            onClick={() => {
-              onOpenAccountSettings();
-              closeMenu();
-            }}
-            className="w-full flex items-center justify-between px-2 py-1.5 rounded-btn border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover text-ink transition-colors cursor-pointer"
-          >
-            <span className="flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-accent" />
-              <span>Account &amp; API Tokens</span>
-            </span>
-          </button>
-        )}
       </div>
 
       {/* 2. Preferences */}
-      <div className="space-y-2">
-        {/* Theme Selector */}
-        <div className="flex items-center justify-between p-2 rounded-btn border border-canvas-border bg-canvas-subtle">
-          <span className="text-[11px] font-medium text-ink-secondary">Theme</span>
-          <div className="flex items-center gap-1 p-0.5 rounded-btn bg-canvas border border-canvas-border">
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ themeMode: 'lupine' })}
-              className={`px-2 py-0.5 rounded-badge text-[11px] transition-colors cursor-pointer ${
-                isLupine
-                  ? 'bg-accent text-accent-fg font-bold'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              Lupine
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ themeMode: 'paper' })}
-              className={`px-2 py-0.5 rounded-badge text-[11px] transition-colors cursor-pointer ${
-                !isLupine
-                  ? 'bg-accent text-accent-fg font-bold'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              Paper
-            </button>
-          </div>
+      <div className="space-y-1.5">
+        <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-secondary">
+          Preferences
         </div>
-
-        {/* Week Start Selector */}
-        <div className="flex items-center justify-between p-2 rounded-btn border border-canvas-border bg-canvas-subtle">
-          <span className="text-[11px] font-medium text-ink-secondary">Week Starts</span>
-          <div className="flex items-center gap-1 p-0.5 rounded-btn bg-canvas border border-canvas-border">
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ weekStartsOn: 0 })}
-              className={`px-2 py-0.5 rounded-badge text-[11px] transition-colors cursor-pointer ${
-                settings.weekStartsOn === 0
-                  ? 'bg-accent text-accent-fg font-bold'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              Sun
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ weekStartsOn: 1 })}
-              className={`px-2 py-0.5 rounded-badge text-[11px] transition-colors cursor-pointer ${
-                settings.weekStartsOn === 1
-                  ? 'bg-accent text-accent-fg font-bold'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              Mon
-            </button>
-          </div>
-        </div>
-
-        {/* Drawing Ink Color (Mobile helper when drawing tool active) */}
-        {isMobile && settings.activeTool !== 'select' && settings.activeTool !== 'eraser' && (
+        <div className="space-y-1.5">
+          {/* Theme Selector */}
           <div className="flex items-center justify-between p-2 rounded-btn border border-canvas-border bg-canvas-subtle">
-            <span className="text-[11px] text-ink-secondary">Ink Color</span>
-            <div className="flex items-center gap-2">
-              {inkColors.map((c) => (
-                <button
-                  key={c.hex}
-                  type="button"
-                  onClick={() => onUpdateSettings({ inkColor: c.hex })}
-                  className={`w-4 h-4 rounded-badge transition-transform cursor-pointer ${
-                    settings.inkColor === c.hex
-                      ? 'scale-115 ring-1 ring-accent border border-ink'
-                      : 'opacity-70'
-                  }`}
-                  style={{ backgroundColor: c.hex }}
-                  title={c.name}
-                />
-              ))}
+            <span className="text-[11px] font-medium text-ink-secondary">Theme</span>
+            <div className="flex items-center gap-1 p-0.5 rounded-btn bg-canvas border border-canvas-border">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ themeMode: 'lupine' })}
+                className={`px-2 py-0.5 rounded-badge text-[11px] transition-colors cursor-pointer ${
+                  isLupine
+                    ? 'bg-accent text-accent-fg font-bold'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                Lupine
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ themeMode: 'paper' })}
+                className={`px-2 py-0.5 rounded-badge text-[11px] transition-colors cursor-pointer ${
+                  !isLupine
+                    ? 'bg-accent text-accent-fg font-bold'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                Paper
+              </button>
             </div>
           </div>
-        )}
 
-        {/* Tag Prototypes & Stationery Settings */}
-        {onOpenTagSettings && (
-          <button
-            type="button"
-            onClick={() => {
-              onOpenTagSettings();
-              closeMenu();
-            }}
-            className="w-full flex items-center justify-between p-2 rounded-btn border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover transition-colors cursor-pointer"
-          >
-            <span className="flex items-center gap-2 font-medium">
-              <TagIcon className="w-3.5 h-3.5 text-accent" />
-              <span>Tags &amp; Stationery</span>
-            </span>
-          </button>
-        )}
-
-        {/* Mobile Undo / Redo */}
-        {isMobile && (onUndo || onRedo) && (
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onUndo?.()}
-              disabled={!canUndo}
-              className="flex items-center justify-center gap-1.5 py-1.5 rounded-btn border border-canvas-border bg-canvas disabled:opacity-40 cursor-pointer"
-            >
-              <Undo className="w-3.5 h-3.5" />
-              <span>Undo</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onRedo?.()}
-              disabled={!canRedo}
-              className="flex items-center justify-center gap-1.5 py-1.5 rounded-btn border border-canvas-border bg-canvas disabled:opacity-40 cursor-pointer"
-            >
-              <Redo className="w-3.5 h-3.5" />
-              <span>Redo</span>
-            </button>
+          {/* Week Start Selector */}
+          <div className="flex items-center justify-between p-2 rounded-btn border border-canvas-border bg-canvas-subtle">
+            <span className="text-[11px] font-medium text-ink-secondary">Week Starts</span>
+            <div className="flex items-center gap-1 p-0.5 rounded-btn bg-canvas border border-canvas-border">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ weekStartsOn: 0 })}
+                className={`px-2 py-0.5 rounded-badge text-[11px] transition-colors cursor-pointer ${
+                  settings.weekStartsOn === 0
+                    ? 'bg-accent text-accent-fg font-bold'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                Sun
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ weekStartsOn: 1 })}
+                className={`px-2 py-0.5 rounded-badge text-[11px] transition-colors cursor-pointer ${
+                  settings.weekStartsOn === 1
+                    ? 'bg-accent text-accent-fg font-bold'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                Mon
+              </button>
+            </div>
           </div>
-        )}
+
+          {/* Drawing Ink Color (Mobile helper when drawing tool active) */}
+          {isMobile && settings.activeTool !== 'select' && settings.activeTool !== 'eraser' && (
+            <div className="flex items-center justify-between p-2 rounded-btn border border-canvas-border bg-canvas-subtle">
+              <span className="text-[11px] text-ink-secondary">Ink Color</span>
+              <div className="flex items-center gap-2">
+                {inkColors.map((c) => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    onClick={() => onUpdateSettings({ inkColor: c.hex })}
+                    className={`w-4 h-4 rounded-badge transition-transform cursor-pointer ${
+                      settings.inkColor === c.hex
+                        ? 'scale-115 ring-1 ring-accent border border-ink'
+                        : 'opacity-70'
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                    title={c.name}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Tag Prototypes & Stationery Settings */}
+          {onOpenTagSettings && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenTagSettings();
+                closeMenu();
+              }}
+              className="w-full flex items-center justify-between p-2 rounded-btn border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2 font-medium">
+                <TagIcon className="w-3.5 h-3.5 text-accent" />
+                <span>Tags &amp; Stationery</span>
+              </span>
+            </button>
+          )}
+
+          {/* Mobile Undo / Redo */}
+          {isMobile && (onUndo || onRedo) && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onUndo?.()}
+                disabled={!canUndo}
+                className="flex items-center justify-center gap-1.5 py-1.5 rounded-btn border border-canvas-border bg-canvas disabled:opacity-40 cursor-pointer"
+              >
+                <Undo className="w-3.5 h-3.5" />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onRedo?.()}
+                disabled={!canRedo}
+                className="flex items-center justify-center gap-1.5 py-1.5 rounded-btn border border-canvas-border bg-canvas disabled:opacity-40 cursor-pointer"
+              >
+                <Redo className="w-3.5 h-3.5" />
+                <span>Redo</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* 3. Backup & Restore */}
-      {(onExportBackup || onImportBackup) && (
-        <div className="pt-2 border-t border-canvas-border flex items-center gap-2">
-          {onExportBackup && (
-            <button
-              type="button"
-              onClick={() => {
-                onExportBackup();
-                closeMenu();
-              }}
-              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-btn border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover text-ink-secondary hover:text-ink cursor-pointer transition-colors"
-              title="Download full JSON backup of notes & drawings"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export</span>
-            </button>
-          )}
-          {onImportBackup && (
-            <button
-              type="button"
-              onClick={() => {
-                fileInputRef.current?.click();
-                closeMenu();
-              }}
-              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-btn border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover text-ink-secondary hover:text-ink cursor-pointer transition-colors"
-              title="Import JSON backup file"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Import</span>
-            </button>
-          )}
+      {/* 3. Data & Sync */}
+      {(syncStatus || onExportBackup || onImportBackup) && (
+        <div className="space-y-1.5">
+          <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-secondary">
+            Data &amp; Sync
+          </div>
+          <div className="p-2.5 rounded-btn border border-canvas-border bg-canvas-subtle space-y-2">
+            {syncStatus && (
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-1.5 text-ink-secondary min-w-0">
+                  {syncStatus === 'syncing' ? (
+                    <RefreshCw className="w-3 h-3 text-accent animate-spin shrink-0" />
+                  ) : (
+                    <Database className="w-3 h-3 text-accent shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {!currentUser
+                      ? 'Local browser storage'
+                      : syncStatus === 'synced'
+                      ? `Synced${lastSyncedAt ? ` · ${new Date(lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}`
+                      : syncStatus === 'syncing'
+                      ? 'Syncing to SQLite...'
+                      : 'Offline (saved locally)'}
+                  </span>
+                </div>
+                {currentUser && onForceSync && (
+                  <button
+                    type="button"
+                    onClick={onForceSync}
+                    className="px-1.5 py-0.5 rounded-badge border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover text-ink text-[10px] cursor-pointer shrink-0"
+                    title="Sync changes now"
+                  >
+                    Sync
+                  </button>
+                )}
+              </div>
+            )}
+
+            {(onExportBackup || onImportBackup) && (
+              <div className={`flex items-center gap-2 ${syncStatus ? 'pt-1.5 border-t border-canvas-border/70' : ''}`}>
+                {onExportBackup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onExportBackup();
+                      closeMenu();
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-btn border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover text-ink-secondary hover:text-ink cursor-pointer transition-colors"
+                    title="Download full JSON backup of notes & drawings"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export</span>
+                  </button>
+                )}
+                {onImportBackup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      fileInputRef.current?.click();
+                      closeMenu();
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-btn border border-canvas-border bg-canvas hover:bg-canvas-subtle-hover text-ink-secondary hover:text-ink cursor-pointer transition-colors"
+                    title="Import JSON backup file"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
