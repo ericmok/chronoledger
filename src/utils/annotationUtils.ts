@@ -51,6 +51,7 @@ import {
   type ParsedTagToken,
   type TagRelation,
 } from './tagParser.ts';
+import { isTimeTagString } from './tagAliases.ts';
 
 export {
   CANONICAL_COLORS,
@@ -482,8 +483,7 @@ export const ANNOTATION_CONFIGS: Record<AnnotationCategory, AnnotationConfig> = 
 
 // Test if tag string represents a time of day: e.g. 4:00pm, 4pm, 14:30, 9am, 10:15am, 2:00pm-3:30pm
 export function isTimeString(tag: string): boolean {
-  const clean = tag.trim().toLowerCase();
-  return /^(\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?:-\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?|\d{1,2}:\d{2})$/i.test(clean);
+  return isTimeTagString(tag);
 }
 
 export interface ParsedAnnotation {

@@ -4,6 +4,7 @@ import {
   type UserTagDefinition,
 } from '../services/tagService';
 import { CORE_TAG_PROTOTYPES } from '../utils/tagPrototypes';
+import { getCanonicalTagName } from '../utils/tagAliases';
 import type { ParsedTagToken } from '../utils/tagParser';
 import {
   resolveTagStyle,
@@ -73,7 +74,11 @@ export const TagDefinitionsProvider: React.FC<{ children: React.ReactNode }> = (
       badgeTheme?: BadgeTheme
     ): ResolvedTagStyle => {
       const cleanTag = (tag || '').toLowerCase().trim();
-      const def = definitions[cleanTag] || CORE_TAG_PROTOTYPES[cleanTag];
+      const canonical = getCanonicalTagName(cleanTag);
+      const def =
+        definitions[cleanTag] ||
+        CORE_TAG_PROTOTYPES[cleanTag] ||
+        (canonical ? definitions[canonical] || CORE_TAG_PROTOTYPES[canonical] : undefined);
       return resolveTagStyle(cleanTag, token, def, isResolved, badgeTheme);
     },
     [definitions]

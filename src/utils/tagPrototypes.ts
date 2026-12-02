@@ -6,6 +6,8 @@
  * and the extensible schema for user custom tags.
  */
 
+import { getCanonicalTagName } from './tagAliases.ts';
+
 export type TagStatus = 'open' | 'wip' | 'done' | 'dropped' | 'migrated';
 export type ColorStyle = 'light_on_dark' | 'dark_on_light';
 export type AnimatedStyle = 'none' | 'bounce';
@@ -42,6 +44,20 @@ export interface TagTypeDefinition {
   gutterPriority: number;   // Visual sorting priority for date gutter dots (1 = highest)
   isCore: boolean;          // True for built-in stationery types, false for custom user tags
   defaultStatus?: TagStatus;
+  styleRules?: AttributeStyleRule[];
+  baseStyle?: TagBaseStyle;
+}
+
+export interface TagPrototypeLike {
+  tag: string;
+  color: string;
+  notable: boolean | number;
+  makesBold?: boolean;
+  dimsText?: boolean;
+  isTime?: boolean;
+  gutterPriority: number;
+  isCore: boolean | number;
+  defaultStatus?: TagStatus | string;
   styleRules?: AttributeStyleRule[];
   baseStyle?: TagBaseStyle;
 }
@@ -206,19 +222,38 @@ export const CORE_TAG_PROTOTYPES: Record<string, TagTypeDefinition> = {
   },
 };
 
+function normalizePrototype(def: TagPrototypeLike): TagTypeDefinition {
+  return {
+    ...def,
+    notable: def.notable === true || def.notable === 1,
+    isCore: def.isCore === true || def.isCore === 1,
+    defaultStatus: def.defaultStatus as TagStatus | undefined,
+  };
+}
+
 /**
- * Retrieves the prototype definition for a given tag, falling back to custom.
+ * Retrieves the prototype definition for a given tag (with canonical alias fallback),
+ * falling back to custom.
  */
 export function getTagPrototype(
   tag: string,
-  customPrototypes?: Record<string, TagTypeDefinition>
+  customPrototypes?: Record<string, TagPrototypeLike>
 ): TagTypeDefinition {
   const normalized = tag.toLowerCase().trim();
+  const canonical = getCanonicalTagName(normalized);
   if (customPrototypes && customPrototypes[normalized]) {
-    return customPrototypes[normalized];
+    return normalizePrototype(customPrototypes[normalized]);
   }
   if (CORE_TAG_PROTOTYPES[normalized]) {
     return CORE_TAG_PROTOTYPES[normalized];
+  }
+  if (canonical && canonical !== normalized) {
+    if (customPrototypes && customPrototypes[canonical]) {
+      return normalizePrototype(customPrototypes[canonical]);
+    }
+    if (CORE_TAG_PROTOTYPES[canonical]) {
+      return CORE_TAG_PROTOTYPES[canonical];
+    }
   }
   return {
     ...CORE_TAG_PROTOTYPES.custom,

@@ -5,247 +5,67 @@
  * parameterized SQLite set queries using INTERSECT, UNION, and EXCEPT against
  * the `note_attributes` sidecar table and `notes` table.
  *
- * Supported Syntax:
- * - Exact Tag: `@todo`, `@wait`
- * - Wildcard Tag: `@*`, `@*[color="#F47290"]`, `@*[status=open]`
- * - Attribute Key-Value: `@todo[status=wip]`, `@task[priority=1]`
- * - Numerical Comparisons: `@todo[priority <= 2]`, `@metric[count > 10]`
- * - Inequality: `@todo[status != done]`
- * - Multi-Value / Positional: `@project[apollo]`, `@project[apollo, moon]`
- * - Relational Backlinks: `@wait[ref=note_123]`, `@*[ref=*]`
- * - Negation: `!@todo`, `!@todo[status=done]`
- * - Logical Conjunction: `AND`, `,`, or space-separated terms
- * - Logical Disjunction: `OR` or `;`
+ * Shares the pure AST parser (`selectorParser.ts`) and two-way alias registry
+ * (`tagAliases.ts`) with the client matcher for exact cross-layer parity.
  */
 
 import { formatUnifiedNote } from './db.js';
+import {
+  parseSelectorExpression,
+  DEFAULT_MAX_SELECTOR_LENGTH,
+  DEFAULT_MAX_SELECTOR_TERMS,
+} from '../src/utils/selectorParser.ts';
+import { getTagAliasGroup } from '../src/utils/tagAliases.ts';
 
-const MAX_SELECTOR_LENGTH = 1000;
-const MAX_TERMS = 50;
-const VALID_OPERATORS = ['<=', '>=', '!=', '=', '<', '>'];
 const RELATION_KEYS = new Set(['ref', 'target', 'by', 'blocker', 'link']);
 
-/**
- * Strips enclosing single or double quotes.
- */
-function unquote(str) {
-  if (!str) return '';
-  const s = str.trim();
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1);
-  }
-  return s;
-}
-
-/**
- * Splits string by delimiter, respecting quoted substrings.
- */
-function splitRespectingQuotes(input, delimiter) {
-  const parts = [];
-  let current = '';
-  let inQuotes = false;
-  let quoteChar = '';
-
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i];
-
-    if ((ch === '"' || ch === "'") && (i === 0 || input[i - 1] !== '\\')) {
-      if (!inQuotes) {
-        inQuotes = true;
-        quoteChar = ch;
-      } else if (ch === quoteChar) {
-        inQuotes = false;
-        quoteChar = '';
-      }
-      current += ch;
-      continue;
-    }
-
-    if (!inQuotes) {
-      if (typeof delimiter === 'string' && input.startsWith(delimiter, i)) {
-        if (current.trim()) parts.push(current.trim());
-        current = '';
-        i += delimiter.length - 1;
-        continue;
-      }
-    }
-
-    current += ch;
-  }
-
-  if (current.trim()) parts.push(current.trim());
-  return parts;
-}
-
-/**
- * Parses bracket condition content (e.g. `status=wip, priority<=2`).
- */
-function parseBracketConditions(bracketStr) {
-  if (!bracketStr || !bracketStr.trim()) return [];
-
-  const rawConditions = splitRespectingQuotes(bracketStr, ',');
-  const conditions = [];
-
-  for (const raw of rawConditions) {
-    const item = raw.trim();
-    if (!item) continue;
-
-    let matchedOp = null;
-    let opIdx = -1;
-
-    for (const op of VALID_OPERATORS) {
-      const idx = item.indexOf(op);
-      if (idx > 0) {
-        matchedOp = op;
-        opIdx = idx;
-        break;
-      }
-    }
-
-    if (matchedOp) {
-      const key = item.slice(0, opIdx).trim().toLowerCase();
-      const rawVal = item.slice(opIdx + matchedOp.length).trim();
-      const val = unquote(rawVal);
-
-      if (!key) continue;
-
-      if (val === '*') {
-        conditions.push({ type: 'presence', key });
-      } else {
-        const isNum = !isNaN(Number(val)) && val !== '' && typeof val !== 'boolean';
-        conditions.push({
-          type: isNum && ['<', '>', '<=', '>='].includes(matchedOp) ? 'num' : 'kv',
-          key,
-          op: matchedOp,
-          value: isNum ? Number(val) : val,
-        });
-      }
-    } else {
-      // Positional value or boolean flag
-      const val = unquote(item);
-      if (val) {
-        conditions.push({ type: 'pos', value: val });
-      }
-    }
-  }
-
-  return conditions;
-}
-
-/**
- * Parses a single predicate term (e.g. `@todo[status=wip]`, `!@project[mars]`, `@*`).
- */
-function parseTerm(rawTerm) {
-  let s = rawTerm.trim();
-  if (!s) return null;
-
-  let isNegated = false;
-  if (s.startsWith('!')) {
-    isNegated = true;
-    s = s.slice(1).trim();
-  } else if (/^not\s+/i.test(s)) {
-    isNegated = true;
-    s = s.replace(/^not\s+/i, '').trim();
-  }
-
-  const match = /^@?([a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF-]+|\*)(\[(.*)\])?$/.exec(s);
-  if (!match) return null;
-
-  const tag = match[1].toLowerCase();
-  const bracketContent = match[3];
-  const conditions = bracketContent !== undefined ? parseBracketConditions(bracketContent) : [];
-
-  return {
-    isNegated,
-    tag,
-    isWildcardTag: tag === '*',
-    conditions,
-  };
-}
+// Matches clock time tags such as 4:00pm, 4pm, 14:30, 9am, 2:00pm-3:30pm in SQLite
+const SQLITE_TIME_TAG_CLAUSE = `(
+  LOWER(tag_name) GLOB '[0-9]am' OR
+  LOWER(tag_name) GLOB '[0-9][0-9]am' OR
+  LOWER(tag_name) GLOB '[0-9]pm' OR
+  LOWER(tag_name) GLOB '[0-9][0-9]pm' OR
+  LOWER(tag_name) GLOB '[0-9]:[0-9][0-9]*' OR
+  LOWER(tag_name) GLOB '[0-9][0-9]:[0-9][0-9]*' OR
+  LOWER(tag_name) GLOB '[0-9]am-*' OR
+  LOWER(tag_name) GLOB '[0-9][0-9]am-*' OR
+  LOWER(tag_name) GLOB '[0-9]pm-*' OR
+  LOWER(tag_name) GLOB '[0-9][0-9]pm-*'
+)`;
 
 /**
  * Tokenizes a selector into Disjunctive Normal Form (OR branches of AND terms).
  */
 export function parseSelectorToAst(selectorStr) {
-  if (typeof selectorStr !== 'string') return [];
-  const trimmed = selectorStr.trim();
-  if (!trimmed) return [];
+  return parseSelectorExpression(selectorStr, {
+    maxLength: DEFAULT_MAX_SELECTOR_LENGTH,
+    maxTerms: DEFAULT_MAX_SELECTOR_TERMS,
+    bareWordsAsTags: true,
+  });
+}
 
-  if (trimmed.length > MAX_SELECTOR_LENGTH) {
-    throw new Error(`Selector query exceeds maximum allowed length of ${MAX_SELECTOR_LENGTH} characters`);
+/**
+ * Builds the tag-name SQL predicate + params using two-way alias expansion.
+ */
+function buildTagMatchClause(tag) {
+  const expansion = getTagAliasGroup(tag);
+  const tags = expansion.tags.length > 0 ? expansion.tags : [tag];
+  const params = [];
+  let clause = '';
+
+  if (tags.length === 1) {
+    clause = 'tag_name = ?';
+    params.push(tags[0]);
+  } else {
+    clause = `tag_name IN (${tags.map(() => '?').join(', ')})`;
+    params.push(...tags);
   }
 
-  // 1. Split top-level by OR (or ';')
-  // We first replace top-level ' OR ' with ';' so we can split cleanly
-  const normalizedOr = trimmed.replace(/\s+OR\s+/gi, ';');
-  const orChunks = splitRespectingQuotes(normalizedOr, ';');
-
-  let totalTerms = 0;
-  const astOrBranches = [];
-
-  for (const chunk of orChunks) {
-    if (!chunk.trim()) continue;
-
-    // 2. Split chunk by AND (or space between tags)
-    // Normalize ' AND ' and ',' outside brackets
-    let inBracket = false;
-    let inQuotes = false;
-    let quoteChar = '';
-    let normalizedAnd = '';
-
-    for (let i = 0; i < chunk.length; i++) {
-      const ch = chunk[i];
-
-      if ((ch === '"' || ch === "'") && (i === 0 || chunk[i - 1] !== '\\')) {
-        if (!inQuotes) {
-          inQuotes = true;
-          quoteChar = ch;
-        } else if (ch === quoteChar) {
-          inQuotes = false;
-          quoteChar = '';
-        }
-        normalizedAnd += ch;
-        continue;
-      }
-
-      if (!inQuotes) {
-        if (ch === '[') inBracket = true;
-        else if (ch === ']') inBracket = false;
-
-        if (!inBracket && ch === ',') {
-          normalizedAnd += ' AND ';
-          continue;
-        }
-      }
-
-      normalizedAnd += ch;
-    }
-
-    // Split on ' AND ' or space preceding an @ or !
-    const andChunks = splitRespectingQuotes(normalizedAnd, ' AND ');
-    const branchTerms = [];
-
-    for (const ac of andChunks) {
-      // Split on space between tags while preserving bracket contents
-      const subTerms = ac.match(/(!?@(?:\*|[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF-]+)(?:\[[^\]]*\])?|!?\b[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF-]+(?:\[[^\]]*\])?)/g) || [ac];
-      for (const st of subTerms) {
-        const parsed = parseTerm(st);
-        if (parsed) {
-          totalTerms++;
-          if (totalTerms > MAX_TERMS) {
-            throw new Error(`Selector query exceeds maximum allowed complexity limit of ${MAX_TERMS} terms`);
-          }
-          branchTerms.push(parsed);
-        }
-      }
-    }
-
-    if (branchTerms.length > 0) {
-      astOrBranches.push(branchTerms);
-    }
+  if (expansion.includesClockTimes) {
+    clause = `(${clause} OR ${SQLITE_TIME_TAG_CLAUSE})`;
   }
 
-  return astOrBranches;
+  return { clause, params };
 }
 
 /**
@@ -253,11 +73,14 @@ export function parseSelectorToAst(selectorStr) {
  */
 function compileConditionSql(cond, tag, isWildcardTag, effectiveUserId, needTagInstanceId = false) {
   const params = [effectiveUserId];
-  let sql = needTagInstanceId ? 'SELECT note_id, tag_instance_id FROM note_attributes WHERE user_id = ?' : 'SELECT note_id FROM note_attributes WHERE user_id = ?';
+  let sql = needTagInstanceId
+    ? 'SELECT note_id, tag_instance_id FROM note_attributes WHERE user_id = ?'
+    : 'SELECT note_id FROM note_attributes WHERE user_id = ?';
 
   if (!isWildcardTag) {
-    sql += ' AND tag_name = ?';
-    params.push(tag);
+    const tagClause = buildTagMatchClause(tag);
+    sql += ` AND ${tagClause.clause}`;
+    params.push(...tagClause.params);
   }
 
   if (cond.type === 'presence') {
@@ -272,14 +95,14 @@ function compileConditionSql(cond, tag, isWildcardTag, effectiveUserId, needTagI
     params.push(cond.key, cond.value);
   } else if (cond.type === 'kv') {
     if (cond.op === '!=') {
-      sql += ' AND attr_key = ? AND attr_value != ?';
+      sql += ' AND attr_key = ? AND LOWER(attr_value) != LOWER(?)';
       params.push(cond.key, String(cond.value));
     } else {
-      sql += ' AND attr_key = ? AND attr_value = ?';
+      sql += ' AND attr_key = ? AND LOWER(attr_value) = LOWER(?)';
       params.push(cond.key, String(cond.value));
     }
   } else if (cond.type === 'pos') {
-    sql += ' AND ((attr_key = ? AND attr_value = ?) OR (attr_key = ? AND attr_value = ?))';
+    sql += ' AND ((attr_key = ? AND LOWER(attr_value) = LOWER(?)) OR (attr_key = ? AND LOWER(attr_value) = ?))';
     params.push('__val__', String(cond.value), String(cond.value).toLowerCase(), 'true');
   }
 
@@ -290,6 +113,13 @@ function compileConditionSql(cond, tag, isWildcardTag, effectiveUserId, needTagI
  * Compiles an individual positive or negated term into a SQL subquery returning note_id.
  */
 function compileTermSubquery(term, effectiveUserId) {
+  if (term.kind === 'text') {
+    return {
+      sql: 'SELECT id AS note_id FROM notes WHERE (user_id = ? OR (user_id IS NULL AND ? = ?)) AND LOWER(content) LIKE LOWER(?)',
+      params: [effectiveUserId, effectiveUserId, '__guest__', `%${term.value}%`],
+    };
+  }
+
   const { tag, isWildcardTag, conditions } = term;
 
   // Case A: No bracket conditions (e.g. `@todo` or `@*`)
@@ -300,9 +130,10 @@ function compileTermSubquery(term, effectiveUserId) {
         params: [effectiveUserId, '__tag__'],
       };
     }
+    const tagClause = buildTagMatchClause(tag);
     return {
-      sql: 'SELECT note_id FROM note_attributes WHERE user_id = ? AND tag_name = ? AND attr_key = ?',
-      params: [effectiveUserId, tag, '__tag__'],
+      sql: `SELECT note_id FROM note_attributes WHERE user_id = ? AND ${tagClause.clause} AND attr_key = ?`,
+      params: [effectiveUserId, ...tagClause.params, '__tag__'],
     };
   }
 

@@ -8,6 +8,7 @@
 
 import { parseTagTokens } from '../src/utils/tagParser.ts';
 import { CORE_TAG_PROTOTYPES } from '../src/utils/tagPrototypes.ts';
+import { getCanonicalTagName } from '../src/utils/tagAliases.ts';
 
 /**
  * Retrieves a map of user tag definitions from SQLite, falling back to CORE_TAG_PROTOTYPES.
@@ -87,8 +88,11 @@ export function extractNoteAttributeRows(userId, noteId, content, isStruck, crea
     const token = tokens[i];
     if (token.isEscaped) continue;
     const instanceId = token.instanceId || `ti_${i}_${token.tag}`;
+    const canonical = getCanonicalTagName(token.tag);
     const proto = (userPrototypes && userPrototypes.get(token.tag)) ||
       CORE_TAG_PROTOTYPES[token.tag] ||
+      (canonical && userPrototypes && userPrototypes.get(canonical)) ||
+      (canonical && CORE_TAG_PROTOTYPES[canonical]) ||
       CORE_TAG_PROTOTYPES.custom;
 
     // 1. Base Tag Marker: allows instant lookup of `@todo` or `@project`

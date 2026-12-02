@@ -340,3 +340,88 @@ test('Tag Search (Category 7): REST API Endpoints GET /api/notes/search and GET 
   assert.equal(badReq.status, 400);
   assert.match(badReq.data.error, /exceeds maximum allowed length/i);
 });
+
+test('Tag Search (Category 8): Two-Way Aliases, @time Clock Tags, Case-Insensitive Values & Filter Expressions', () => {
+  const db = new DatabaseSync(':memory:');
+  runMigrations(db);
+
+  saveCalendarDelta(
+    db,
+    {
+      notes: {
+        upsert: [
+          {
+            id: 'l1',
+            content: '@link @project[web] React docs',
+            scope: 'day',
+            targets: ['2026-11-04'],
+            createdAt: '2026-11-04T09:00:00.000Z',
+          },
+          {
+            id: 'l2',
+            content: '@href @project[Web] Architecture reference',
+            scope: 'week',
+            targets: ['2026-W45'],
+            createdAt: '2026-11-04T10:00:00.000Z',
+          },
+          {
+            id: 'l3',
+            content: '@url https://example.com/mobile @project[mobile]',
+            scope: 'month',
+            targets: ['2026-11'],
+            createdAt: '2026-11-04T11:00:00.000Z',
+          },
+          {
+            id: 't1',
+            content: '@4:00pm Dentist appointment',
+            scope: 'day',
+            targets: ['2026-11-04'],
+            createdAt: '2026-11-04T12:00:00.000Z',
+          },
+          {
+            id: 't2',
+            content: '@event Team standup',
+            scope: 'day',
+            targets: ['2026-11-04'],
+            createdAt: '2026-11-04T13:00:00.000Z',
+          },
+          {
+            id: 'p1',
+            content: '@task Buy notebook',
+            scope: 'day',
+            targets: ['2026-11-04'],
+            createdAt: '2026-11-04T14:00:00.000Z',
+          },
+        ],
+      },
+    },
+    'usr_alice'
+  );
+
+  // 1. Querying @link matches @link, @href, and @url across day, week, and month scopes
+  const linkRes = executeSelectorSearch(db, '@link', 'usr_alice');
+  assert.deepEqual(linkRes.notes.map((n) => n.id), ['l1', 'l2', 'l3']);
+
+  // 2. Two-way: querying @href also matches @link and @url
+  const hrefRes = executeSelectorSearch(db, '@href', 'usr_alice');
+  assert.deepEqual(hrefRes.notes.map((n) => n.id), ['l1', 'l2', 'l3']);
+
+  // 3. !@link excludes @link, @href, and @url
+  const noLinkRes = executeSelectorSearch(db, '!@link', 'usr_alice');
+  assert.deepEqual(noLinkRes.notes.map((n) => n.id), ['p1', 't2', 't1']);
+
+  // 4. Compound filter `@link @project[web]` matches both @link and @href with case-insensitive [Web]
+  const webLinksRes = executeSelectorSearch(db, '@link @project[web]', 'usr_alice');
+  assert.deepEqual(webLinksRes.notes.map((n) => n.id), ['l1', 'l2']);
+
+  // 5. `@todo` matches `@task` (and inherits default status=open via canonical alias)
+  const taskOpenRes = executeSelectorSearch(db, '@todo[status=open]', 'usr_alice');
+  assert.deepEqual(taskOpenRes.notes.map((n) => n.id), ['p1']);
+
+  // 6. `@time` matches `@event` and clock tags like `@4:00pm`, while `@4:00pm` matches only itself
+  const timeRes = executeSelectorSearch(db, '@time', 'usr_alice');
+  assert.deepEqual(timeRes.notes.map((n) => n.id), ['t2', 't1']);
+
+  const exactClockRes = executeSelectorSearch(db, '@4:00pm', 'usr_alice');
+  assert.deepEqual(exactClockRes.notes.map((n) => n.id), ['t1']);
+});

@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTagTokens, parseBracketAttributes, resolveTokenWithPrototype, cycleTagStatus } from '../src/utils/tagParser.ts';
 import { matchesSelector } from '../src/utils/selectorMatcher.ts';
+import {
+  decomposeFilterExpression,
+  serializeConjunctionTerms,
+} from '../src/utils/selectorParser.ts';
+import {
+  collectObservedTags,
+  getSelectorAutocompleteSuggestions,
+  applySelectorSuggestion,
+} from '../src/utils/tagSuggestions.ts';
 import { parseNoteContent, splitNoteAnchorAndBody } from '../src/utils/annotationUtils.ts';
 import { CORE_TAG_PROTOTYPES, getTagPrototype } from '../src/utils/tagPrototypes.ts';
 
@@ -355,4 +364,90 @@ test('Client-Side Selector Matcher: matchesSelector', () => {
   // 7. Fulltext plain words
   assert.ok(matchesSelector(note1.content, note1.isStruck, 'lunar module'));
   assert.ok(!matchesSelector(note2.content, note2.isStruck, 'lunar module'));
+});
+
+test('Client-Side Selector Matcher: Two-Way Aliases, OR, Prototype Defaults & Edge Cases', () => {
+  const linkNote = { content: '@link @project[web] Docs', isStruck: false };
+  const hrefNote = { content: '@href @project[Web] Architecture', isStruck: false };
+  const mobileLink = { content: '@url @project[mobile] Mobile spec', isStruck: false };
+  const plainTodo = { content: '@todo Buy sourdough', isStruck: false };
+  const struckTodo = { content: '~~@task~~ Clean desk', isStruck: false };
+  const wholeStruckTodo = { content: '@todo Ship release', isStruck: true };
+  const clockNote = { content: '@4:00pm Dentist visit', isStruck: false };
+  const eventNote = { content: '@event Team sync', isStruck: false };
+  const textWithNot = { content: 'Please do not deploy on Friday @todo[note="A OR B"]', isStruck: false };
+
+  // 1. Two-way alias equivalence for @link <-> @href <-> @url
+  assert.equal(matchesSelector(linkNote.content, false, '@link'), true);
+  assert.equal(matchesSelector(hrefNote.content, false, '@link'), true);
+  assert.equal(matchesSelector(mobileLink.content, false, '@link'), true);
+  assert.equal(matchesSelector(linkNote.content, false, '@href'), true);
+  assert.equal(matchesSelector(hrefNote.content, false, '!@link'), false);
+  assert.equal(matchesSelector(plainTodo.content, false, '!@link'), true);
+
+  // 2. User example: @link @project[web] with case-insensitive bracket values
+  assert.equal(matchesSelector(linkNote.content, false, '@link @project[web]'), true);
+  assert.equal(matchesSelector(hrefNote.content, false, '@link @project[web]'), true);
+  assert.equal(matchesSelector(mobileLink.content, false, '@link @project[web]'), false);
+
+  // 3. OR / ; disjunction on client
+  assert.equal(matchesSelector(linkNote.content, false, '@link OR @todo'), true);
+  assert.equal(matchesSelector(plainTodo.content, false, '@link OR @todo'), true);
+  assert.equal(matchesSelector(clockNote.content, false, '@link OR @todo'), false);
+  assert.equal(matchesSelector(clockNote.content, false, '@link; @time'), true);
+
+  // 4. Prototype defaults & resolved status parity on client
+  assert.equal(matchesSelector(plainTodo.content, false, '@todo[status=open]'), true);
+  assert.equal(matchesSelector(plainTodo.content, false, '@*[color="#51C391"]'), true);
+  assert.equal(matchesSelector(struckTodo.content, false, '@todo[status=done]'), true);
+  assert.equal(matchesSelector(wholeStruckTodo.content, true, '@todo[status=done]'), true);
+  assert.equal(matchesSelector(wholeStruckTodo.content, true, '@todo[status=open]'), false);
+
+  // 5. @time matches @event and clock times, while @4:00pm matches only @4:00pm
+  assert.equal(matchesSelector(clockNote.content, false, '@time'), true);
+  assert.equal(matchesSelector(eventNote.content, false, '@time'), true);
+  assert.equal(matchesSelector(clockNote.content, false, '@4:00pm'), true);
+  assert.equal(matchesSelector(eventNote.content, false, '@4:00pm'), false);
+
+  // 6. Plain text with "not" and quoted OR inside brackets
+  assert.equal(matchesSelector(textWithNot.content, false, 'do not deploy'), true);
+  assert.equal(matchesSelector(textWithNot.content, false, '@todo[note="A OR B"]'), true);
+});
+
+test('Filter Bar Decomposition & Autocomplete Suggestions', () => {
+  // 1. Decompose conjunction into chips & toggle negation
+  const decomp = decomposeFilterExpression('@link @project[web]');
+  assert.equal(decomp.isCompoundOr, false);
+  assert.equal(decomp.terms.length, 2);
+
+  const toggled = decomp.terms.map((t, idx) =>
+    idx === 0 && t.kind === 'tag' ? { ...t, isNegated: true } : t
+  );
+  assert.equal(serializeConjunctionTerms(toggled), '!@link @project[web]');
+
+  // 2. Compound OR is detected without splitting into conjunction chips
+  const orDecomp = decomposeFilterExpression('@link OR @explore');
+  assert.equal(orDecomp.isCompoundOr, true);
+
+  // 3. Observed tag values drive bracket autocomplete
+  const observed = collectObservedTags([
+    { content: '@link @project[web] Site redesign' },
+    { content: '@link @project[mobile] iOS app' },
+  ]);
+  const suggestions = getSelectorAutocompleteSuggestions('@project[w', {}, observed);
+  assert.ok(suggestions.some((s) => s.label === 'web'));
+  assert.equal(
+    applySelectorSuggestion('@project[w', {
+      type: 'attr',
+      label: 'web',
+      insertText: 'web',
+      description: 'Used in @project',
+      color: '#6F7880',
+    }),
+    '@project[web]'
+  );
+
+  // 4. Negated prefix `!@` preserves negation in suggestions
+  const negSuggestions = getSelectorAutocompleteSuggestions('!@li', {}, observed);
+  assert.ok(negSuggestions.some((s) => s.insertText === '!@link'));
 });
