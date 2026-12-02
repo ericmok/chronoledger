@@ -838,7 +838,6 @@ export function App() {
         isOpen={isAccountSettingsOpen}
         onClose={() => setIsAccountSettingsOpen(false)}
         currentUser={currentUser}
-        onOpenTagSettings={() => setIsTagSettingsOpen(true)}
       />
 
       {/* Tag Prototypes & Stationery Settings Modal */}
